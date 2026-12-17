@@ -10,6 +10,24 @@ Generated figures keep their own colors and existing inversion controls. Plugins
 that use the app's CSS tokens inherit them; plugin-specific palettes and artwork
 are not rewritten.
 
+## Following the system
+
+Turn on **Follow system** to switch between a light and a dark theme with your
+operating system. The grid splits into a light and a dark group, and you pick one
+theme in each. The change applies live, in the browser and in the desktop app.
+
+- The first time you turn it on, your current theme becomes the pick for its own
+  mode; the other mode starts with Ivory (light) or Default (dark). After that,
+  your saved picks return.
+- Turning it off keeps the theme on screen.
+- Color overrides are shared by both themes. A dark `background` override also
+  covers the light theme.
+- **Import JSON** works from either group. The theme joins the group of its own
+  `mode` and is not selected for you.
+
+The picks are stored as `appearance.lightTheme` and `appearance.darkTheme`, next
+to `appearance.followSystem`.
+
 ## Overriding single colors
 
 The **Colors** block under the theme grid has one field per theme color. A filled
@@ -75,6 +93,7 @@ in the desktop app). The id is a slug of the name; a name that collides with an
 existing theme gets a `-2`, `-3`… suffix. Preset ids are reserved.
 
 Removing the active custom theme switches back to Default and keeps your overrides.
-If the selected file is removed or becomes invalid outside the app, the UI falls
-back to Default; the next appearance save also repairs the saved selection, so
+A Follow system pick goes back to Ivory (light) or Default (dark) instead.
+If the selected file is removed or becomes invalid outside the app, the UI uses
+the same fallback; the next appearance save also repairs the saved selection, so
 font and other appearance edits remain available.
