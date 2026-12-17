@@ -27,7 +27,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 	// record and the theme files are per-machine disk state — without it a
 	// prerendered route (settings) would bake the BUILD machine's record.
 	await connection();
-	const { appearance, theme, vars } = readThemeBoot();
+	// Following the system, the server cannot know the OS preference: it
+	// renders the dark pick and `script` swaps in the light one before paint.
+	const { appearance, theme, vars, lightTheme, script } = readThemeBoot();
 	return (
 		<html
 			lang="en"
@@ -35,12 +37,17 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 			style={vars as React.CSSProperties}
 			suppressHydrationWarning
 		>
+			{script && (
+				<head>
+					<script>{script}</script>
+				</head>
+			)}
 			<body className="min-h-dvh antialiased">
 			{/* The notification channel rides OUTSIDE everything: sidebar, dock,
 				 and pages all subscribe as the polls retire (push S3, 2026-10-02). */}
 			<ServerEventsProvider>
 				<PluginsProvider>
-					<AppearanceProvider initialAppearance={appearance} initialTheme={theme}>
+					<AppearanceProvider initialAppearance={appearance} initialTheme={theme} initialLightTheme={lightTheme}>
 						<SidebarProvider>
 							<ActivityProvider>
 								<AppShell>{children}</AppShell>

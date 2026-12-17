@@ -326,6 +326,16 @@ export function themeVars(c: ThemeColors, mode: ThemeMode): Record<string, strin
 	};
 }
 
+/** The pre-paint script for Follow system. The server cannot see the OS
+ *  preference, so it renders the dark pick on <html>; this swaps in the
+ *  light pick's class and variables before the first frame. Any failure
+ *  leaves the complete dark theme. `<` is escaped so that no value can
+ *  close the script element. */
+export function followSystemScript(lightVars: Record<string, string>): string {
+	const vars = JSON.stringify(lightVars).replace(/</g, "\\u003c");
+	return `(function(){try{if(!matchMedia("(prefers-color-scheme: light)").matches)return;var r=document.documentElement,v=${vars};r.classList.remove("dark");r.classList.add("light");for(var k in v)r.style.setProperty(k,v[k])}catch(e){}})()`;
+}
+
 /** Export: the active theme with every override applied — importing the
  *  file back reproduces exactly what is on screen. */
 export function exportThemeFile(theme: ThemeFile, appearance: AppearanceSettings | undefined): ThemeFile {

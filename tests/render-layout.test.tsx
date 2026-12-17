@@ -5,6 +5,7 @@
  * cannot load under tsx) → the server-rendered <html>. And the status
  * chrome speaks the theme's tokens.
  */
+/* eslint-disable @next/next/no-head-element -- renders <html> as the App Router layout does */
 import React from "react";
 (globalThis as Record<string, unknown>).React = React;
 
@@ -13,6 +14,8 @@ import fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { after, describe, it } from "node:test";
+import { runInNewContext } from "node:vm";
+import { parseHTML } from "linkedom";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const TMP_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lh-layout-theme-"));
@@ -25,9 +28,10 @@ after(() => fs.rmSync(TMP_DATA, { recursive: true, force: true }));
 
 /** The <html> the layout renders from a boot (className + style). */
 function html(): string {
-	const { theme, vars } = readThemeBoot();
+	const { theme, vars, script } = readThemeBoot();
 	return renderToStaticMarkup(
 		<html className={theme.mode} style={vars as React.CSSProperties}>
+			{script && <head><script>{script}</script></head>}
 			<body />
 		</html>,
 	);
@@ -64,6 +68,50 @@ describe("first paint follows the theme", () => {
 		const out = html();
 		assert.match(out, /<html class="dark"/);
 		assert.match(out, /--background:#141414/);
+	});
+});
+
+/** The page after its pre-paint script ran, as the browser first paints it. */
+function painted(matchMedia?: (query: string) => { matches: boolean }) {
+	const { document } = parseHTML(html());
+	const script = document.querySelector("script");
+	if (script) runInNewContext(script.textContent!, { document, matchMedia });
+	const root = document.documentElement;
+	return { mode: root.className, background: root.style.getPropertyValue("--background"), warning: root.style.getPropertyValue("--lh-warning") };
+}
+const prefers = (preference: "light" | "dark") => (query: string) => ({ matches: query === `(prefers-color-scheme: ${preference})` });
+
+describe("first paint while following the system", () => {
+	const follow = { theme: "rose-pine", followSystem: true, lightTheme: "pastel", darkTheme: "gruvbox-dark", colors: { warning: "#123456" } };
+
+	it("paints the pick for the OS preference, overrides included", () => {
+		writeSettingsRecord({ version: 1, appearance: follow });
+		assert.deepEqual(painted(prefers("light")), { mode: "light", background: "#f2f0e8", warning: "#123456" });
+		assert.deepEqual(painted(prefers("dark")), { mode: "dark", background: "#282828", warning: "#123456" });
+	});
+
+	it("stays on the complete dark pick when the preference cannot be read", () => {
+		const dark = { mode: "dark", background: "#282828", warning: "#123456" };
+		assert.deepEqual(painted(undefined), dark);
+		assert.deepEqual(painted(() => { throw new Error("blocked"); }), dark);
+	});
+
+	it("sends no script when Follow system is off", () => {
+		writeSettingsRecord({ version: 1, appearance: { ...follow, followSystem: false } });
+		assert.doesNotMatch(html(), /<script/);
+		assert.deepEqual(painted(prefers("light")), { mode: "dark", background: "#191724", warning: "#123456" });
+	});
+
+	it("reads only the two picked custom files, not the single theme or the catalog", t => {
+		const file = { ...themeStore.readTheme("my-paper")!, name: "My Night", mode: "dark" as const };
+		themeStore.writeTheme("my-night", file);
+		writeSettingsRecord({ version: 1, appearance: { ...follow, theme: "my-other", lightTheme: "my-paper", darkTheme: "my-night" } });
+		t.mock.method(themeStore, "listThemes", () => { throw new Error("Must not enumerate for first paint"); });
+		const read = t.mock.method(themeStore, "readTheme");
+		const boot = readThemeBoot();
+		assert.equal(boot.theme.id, "my-night");
+		assert.equal(boot.lightTheme?.id, "my-paper");
+		assert.deepEqual(read.mock.calls.map(call => call.arguments[0]).sort(), ["my-night", "my-paper"]);
 	});
 });
 
