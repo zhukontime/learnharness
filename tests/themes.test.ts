@@ -14,11 +14,13 @@ import {
 	effectiveColors,
 	exportThemeFile,
 	parseThemeFile,
+	resolveActiveTheme,
 	resolveTheme,
 	sanitizeThemeFile,
 	THEME_COLOR_KEYS,
 	themeIdFromName,
 	themeVars,
+	type AppearanceSettings,
 	type Theme,
 } from "../src/core/index.ts";
 
@@ -90,6 +92,36 @@ function cssBlock(css: string, selector: string): Map<string, string> {
 	for (const m of body.matchAll(/(--[\w-]+):\s*([^;]+);/g)) out.set(m[1]!, m[2]!.trim());
 	return out;
 }
+
+describe("resolveActiveTheme — which theme shows on a light or dark OS", () => {
+	const customLight: Theme = { ...BUILTIN_THEMES.find((t) => t.id === "ivory")!, id: "my-paper", name: "My Paper", builtin: false };
+	const shown = (a: AppearanceSettings | undefined, customs: Theme[] = []) => ({
+		light: resolveActiveTheme(a, false, customs).id,
+		dark: resolveActiveTheme(a, true, customs).id,
+	});
+
+	it("off: the single theme, whatever the OS prefers", () => {
+		assert.deepEqual(shown(undefined), { light: "default", dark: "default" });
+		assert.deepEqual(
+			shown({ theme: "pastel", lightTheme: "ivory", darkTheme: "gruvbox-dark" }),
+			{ light: "pastel", dark: "pastel" },
+		);
+	});
+
+	it("on: the pick for the OS preference, customs included", () => {
+		assert.deepEqual(
+			shown({ theme: "pastel", followSystem: true, lightTheme: "my-paper", darkTheme: "gruvbox-dark" }, [customLight]),
+			{ light: "my-paper", dark: "gruvbox-dark" },
+		);
+	});
+
+	it("on: an absent, vanished or wrong-mode pick falls back within its own mode", () => {
+		const fallback = { light: "ivory", dark: "default" };
+		assert.deepEqual(shown({ followSystem: true }), fallback);
+		assert.deepEqual(shown({ followSystem: true, lightTheme: "gone", darkTheme: "gone" }), fallback);
+		assert.deepEqual(shown({ followSystem: true, lightTheme: "gruvbox-dark", darkTheme: "pastel" }), fallback);
+	});
+});
 
 describe("themeVars — the adapter", () => {
 	it("Default reproduces app/globals.css's literals exactly", () => {

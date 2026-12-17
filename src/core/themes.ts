@@ -220,6 +220,38 @@ export function resolveTheme(id: string | null | undefined, customs: readonly Th
 	return BUILTIN_THEMES.find((t) => t.id === id) ?? customs.find((t) => t.id === id) ?? DEFAULT_THEME;
 }
 
+/** The theme each mode starts from, and falls back to, in Follow system. */
+export const SYSTEM_THEME_FALLBACK: Readonly<Record<ThemeMode, string>> = { light: "ivory", dark: "default" };
+
+/** The setting that holds the Follow system pick for each mode. */
+export const SYSTEM_THEME_KEY = { light: "lightTheme", dark: "darkTheme" } as const satisfies Record<
+	ThemeMode,
+	keyof AppearanceSettings
+>;
+
+/** The Follow system pick for one mode. A pick that is absent, gone or of
+ *  the other mode falls back within its mode, so light never shows dark. */
+export function resolveSystemTheme(
+	appearance: AppearanceSettings | undefined,
+	mode: ThemeMode,
+	customs: readonly Theme[] = [],
+): Theme {
+	const id = appearance?.[SYSTEM_THEME_KEY[mode]];
+	const pick = [...BUILTIN_THEMES, ...customs].find((t) => t.id === id && t.mode === mode);
+	return pick ?? resolveTheme(SYSTEM_THEME_FALLBACK[mode]);
+}
+
+/** The theme on screen: the single `theme`, or while following the system
+ *  the pick for the OS preference. */
+export function resolveActiveTheme(
+	appearance: AppearanceSettings | undefined,
+	prefersDark: boolean,
+	customs: readonly Theme[] = [],
+): Theme {
+	if (!appearance?.followSystem) return resolveTheme(appearance?.theme, customs);
+	return resolveSystemTheme(appearance, prefersDark ? "dark" : "light", customs);
+}
+
 /** The single place the two override homes merge onto the theme: the
  *  legacy keys (`background`, `mdRendering.boldColor/italicColor`) and
  *  `colors`. A null/absent override = the theme's color. */

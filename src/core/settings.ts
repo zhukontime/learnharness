@@ -38,7 +38,7 @@ import type { ChatSettings } from "./contracts/chat.ts";
 import { isSearchEngineId, type SearchEngineId } from "./search.ts";
 import { isDictationLanguage, isDictationEngineId, isGroqDictationModel, type DictationEngineId, type DictationLanguage, type GroqDictationModel } from "./dictation.ts";
 import { parseFileAccessSettings, type FileAccessSettings } from "./file-access.ts";
-import { COLOR_OVERRIDE_KEYS, isThemeId, type AppearanceColorOverrides } from "./themes.ts";
+import { COLOR_OVERRIDE_KEYS, isThemeId, SYSTEM_THEME_FALLBACK, type AppearanceColorOverrides } from "./themes.ts";
 import type { KeyAction } from "./keyboard.ts";
 
 /** The schema version this code understands. Bump ONLY for breaking shape
@@ -626,8 +626,8 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	appearance: {
 		theme: "default",
 		followSystem: false,
-		lightTheme: "ivory",
-		darkTheme: "default",
+		lightTheme: SYSTEM_THEME_FALLBACK.light,
+		darkTheme: SYSTEM_THEME_FALLBACK.dark,
 		background: null, // null = the active theme's background
 		colors: {}, // no overrides: every color is the theme's
 		fontFamily: null, // Source Sans 3
