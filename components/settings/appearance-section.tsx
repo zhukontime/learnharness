@@ -40,10 +40,14 @@ import {
 	TRANSCRIPT_WIDTH_MIN_REM,
 	TRANSCRIPT_WIDTH_STEP_REM,
 	resolveSettings,
+	SYSTEM_THEME_FALLBACK,
+	SYSTEM_THEME_KEY,
 	THEME_COLOR_KEYS,
+	THEME_SETTINGS,
 	type AppearanceSettings,
 	type DisclosureKind,
 	type GraphSettings,
+	type Theme,
 	type ThemeColorKey,
 } from "@/src/core";
 import { MenuShell } from "@/components/menu-shell";
@@ -246,6 +250,26 @@ function ColorOverrideRow({
 	);
 }
 
+/** Pure: the appearance after the Follow system switch. The first time on,
+ *  the current theme becomes the pick for its own mode and the other mode
+ *  gets its starting theme; later the saved picks return. Off keeps the
+ *  theme on screen as the single theme. */
+function withFollowSystem(
+	appearance: AppearanceSettings | undefined,
+	on: boolean,
+	active: Theme,
+): AppearanceSettings {
+	if (!on) return { ...appearance, followSystem: false, theme: active.id };
+	if (appearance?.lightTheme || appearance?.darkTheme) return { ...appearance, followSystem: true };
+	return {
+		...appearance,
+		followSystem: true,
+		lightTheme: SYSTEM_THEME_FALLBACK.light,
+		darkTheme: SYSTEM_THEME_FALLBACK.dark,
+		[SYSTEM_THEME_KEY[active.mode]]: active.id,
+	};
+}
+
 export function AppearanceSection({
 	appearance,
 	onSectionChange,
@@ -344,13 +368,17 @@ export function AppearanceSection({
 				themes={themes}
 				active={activeTheme}
 				appearance={appearance}
-				onSelect={(id) => onSectionChange({ ...appearance, theme: id })}
+				onFollowSystem={(on) => onSectionChange(withFollowSystem(appearance, on, activeTheme))}
+				onSelect={(key, id) => onSectionChange({ ...appearance, [key]: id })}
 				onImported={() => void refreshThemes()}
 				onRemoved={(removed) => {
 					void refreshThemes();
-					// The server already fell back to Default; the write keeps the
-					// dialog's record mirror and the live vars in step with it.
-					if (removed.id === activeTheme.id) onSectionChange({ ...appearance, theme: "default" });
+					// The server already reset every setting naming it; the write keeps
+					// the dialog's record mirror and the live vars in step with it.
+					const named = THEME_SETTINGS.filter(({ key }) => appearance?.[key] === removed.id);
+					if (named.length === 0) return;
+					const reset = Object.fromEntries(named.map(({ key, fallback }) => [key, fallback]));
+					onSectionChange({ ...appearance, ...reset });
 				}}
 			/>
 			<div data-testid="group-colors" className="mt-5 flex flex-col gap-2">
