@@ -2,7 +2,7 @@ import React, { act } from "react";
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { parseHTML } from "linkedom";
-import { BUILTIN_THEMES, DEFAULT_THEME, type AppearanceSettings, type GraphSnapshot } from "../src/core/index.ts";
+import { BUILTIN_THEMES, DEFAULT_THEME, themeVars, type AppearanceSettings, type GraphSnapshot } from "../src/core/index.ts";
 import { AppearanceProvider, useAppearance } from "../components/settings/appearance.tsx";
 import { InteractionLayersProvider } from "../components/interaction-layers.tsx";
 import { ServerEventsProvider } from "../components/server-events.tsx";
@@ -136,4 +136,117 @@ it("a server palette refresh cannot overwrite newer live colors or mode; typogra
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
 		}
 	}
+});
+
+/** A linkedom page with a switchable OS light/dark preference. */
+async function withOsPreference(
+	initial: "light" | "dark",
+	html: string,
+	run: (page: { document: Document; setOs: (next: "light" | "dark") => void }) => Promise<void>,
+) {
+	const dom = parseHTML(html);
+	let os = initial;
+	const listeners = new Set<() => void>();
+	const matchMedia = (query: string) => ({
+		get matches() { return query === `(prefers-color-scheme: ${os})`; },
+		addEventListener: (_type: string, fn: () => void) => listeners.add(fn),
+		removeEventListener: (_type: string, fn: () => void) => listeners.delete(fn),
+	});
+	Object.assign(dom.window, { matchMedia });
+	const globals = { window: dom.window, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true,
+		fetch: async () => Response.json({ themes: BUILTIN_THEMES }) };
+	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+	try {
+		await run({ document: dom.document, setOs: next => { os = next; for (const fn of [...listeners]) fn(); } });
+		assert.equal(listeners.size, 0, "unmounting stops listening to the OS");
+	} finally {
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+}
+const preset = (id: string) => BUILTIN_THEMES.find(theme => theme.id === id)!;
+const following: AppearanceSettings = { theme: "rose-pine", followSystem: true, lightTheme: "pastel", darkTheme: "gruvbox-dark" };
+const background = (document: Document) => document.documentElement.style.getPropertyValue("--background");
+
+it("Follow system swaps class and colors with the OS, keeps shared overrides, and stops when turned off", async () => {
+	await withOsPreference("dark", "<html class='dark'><body><div id='root'></div></body></html>", async ({ document, setOs }) => {
+		const { createRoot } = await import("react-dom/client");
+		const root = createRoot(document.getElementById("root")!);
+		let live!: ReturnType<typeof useAppearance>;
+		function Probe() { live = useAppearance(); return null; }
+		await act(async () => root.render(
+			<AppearanceProvider initialAppearance={{ ...following, colors: { text: "#123456" } }} initialTheme={preset("gruvbox-dark")}><Probe /></AppearanceProvider>,
+		));
+		assert.equal(live.activeTheme.id, "gruvbox-dark");
+		await act(async () => setOs("light"));
+		assert.equal(live.activeTheme.id, "pastel");
+		assert.equal(live.resolvedMode, "light");
+		assert.deepEqual([...document.documentElement.classList], ["light"]);
+		assert.equal(background(document), "#f2f0e8");
+		assert.equal(document.documentElement.style.getPropertyValue("--foreground"), "#123456");
+		await act(async () => setOs("dark"));
+		assert.deepEqual([...document.documentElement.classList], ["dark"]);
+		assert.equal(background(document), "#282828");
+
+		await act(async () => live.onAppearanceChange({ ...following, followSystem: false }));
+		assert.equal(live.activeTheme.id, "rose-pine");
+		await act(async () => setOs("light"));
+		assert.equal(live.activeTheme.id, "rose-pine");
+		assert.equal(background(document), "#191724");
+		await act(async () => root.unmount());
+	});
+});
+
+it("hydrating on a light OS never writes the server's dark guess, even for a custom light pick", async t => {
+	const paper = { ...preset("ivory"), id: "my-paper", name: "My Paper", builtin: false, colors: { ...preset("ivory").colors, background: "#fefefe" } };
+	const appearance = { ...following, lightTheme: "my-paper" };
+	const app = <AppearanceProvider initialAppearance={appearance} initialTheme={preset("gruvbox-dark")} initialLightTheme={paper}><p>page</p></AppearanceProvider>;
+	const { renderToString } = await import("react-dom/server");
+	// <html> as the pre-paint script leaves it.
+	const html = `<html class="light" style="--background: #fefefe"><body><div id="root">${renderToString(app)}</div></body></html>`;
+	await withOsPreference("light", html, async ({ document }) => {
+		const { hydrateRoot } = await import("react-dom/client");
+		globalThis.fetch = async () => Response.json({ themes: [...BUILTIN_THEMES, paper] });
+		const painted: string[] = [], sent: unknown[] = [];
+		Object.assign(window, { lh: { setAppearance: (a: unknown) => sent.push(a) } });
+		const { style, classList } = document.documentElement;
+		const styles = Object.getPrototypeOf(style) as CSSStyleDeclaration, setProperty = styles.setProperty;
+		t.mock.method(styles, "setProperty", function (this: CSSStyleDeclaration, name: string, value: string | null) {
+			if (name === "--background") painted.push(value!);
+			setProperty.call(this, name, value);
+		});
+		const toggle = classList.toggle.bind(classList);
+		classList.toggle = (name: string, on?: boolean) => { if (on) painted.push(name); return toggle(name, on); };
+		let root!: ReturnType<typeof hydrateRoot>;
+		await act(async () => { root = hydrateRoot(document.getElementById("root")!, app); });
+		assert.deepEqual([...new Set(painted)].sort(), ["#fefefe", "light"]);
+		assert.ok(sent.length > 0);
+		for (const report of sent) assert.deepEqual(report, { mode: "light", background: "#fefefe" });
+		await act(async () => root.unmount());
+	});
+});
+
+it("a server refresh that changes the hidden dark pick cannot repaint a light page", async () => {
+	// React renders <html> itself here, as app/layout.tsx does: a refresh
+	// makes React write the new server colors in the provider's own commit.
+	const layout = (darkTheme: string, mounted = true) => (
+		<html className="dark" style={themeVars(preset(darkTheme).colors, "dark") as React.CSSProperties} suppressHydrationWarning>
+			<body>{mounted && <AppearanceProvider initialAppearance={{ ...following, darkTheme }} initialTheme={preset(darkTheme)}><p>page</p></AppearanceProvider>}</body>
+		</html>
+	);
+	const { renderToString } = await import("react-dom/server");
+	await withOsPreference("light", renderToString(layout("gruvbox-dark")), async ({ document }) => {
+		const { hydrateRoot } = await import("react-dom/client");
+		let root!: ReturnType<typeof hydrateRoot>;
+		await act(async () => { root = hydrateRoot(document, layout("gruvbox-dark")); });
+		assert.equal(background(document), "#f2f0e8");
+		await act(async () => root.render(layout("catppuccin-mocha")));
+		assert.equal(background(document), "#f2f0e8");
+		assert.equal(document.documentElement.classList.contains("light"), true);
+		// Not root.unmount(): React empties <html>'s attributes in a loop that
+		// never ends on linkedom's non-live attribute list.
+		await act(async () => root.render(layout("catppuccin-mocha", false)));
+	});
 });

@@ -30,12 +30,14 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import {
 	BUILTIN_THEMES,
 	DISCLOSURE_KINDS,
 	effectiveColors,
 	FACTORY_SETTINGS,
+	resolveActiveTheme,
 	resolveExpandByDefault,
 	resolveTheme,
 	themeVars,
@@ -51,6 +53,9 @@ export function resolveAppearance(delta: AppearanceSettings | undefined) {
 	const f = FACTORY_SETTINGS.appearance;
 	return {
 		theme: delta?.theme ?? f.theme,
+		followSystem: delta?.followSystem ?? f.followSystem,
+		lightTheme: delta?.lightTheme ?? f.lightTheme,
+		darkTheme: delta?.darkTheme ?? f.darkTheme,
 		background: delta?.background ?? f.background,
 		colors: delta?.colors ?? f.colors,
 		fontFamily: delta?.fontFamily ?? f.fontFamily,
@@ -120,6 +125,16 @@ export function staleVarNames(
 	return prevNames.filter((n) => !(n in nextVars));
 }
 
+/** The OS preference. Anything but an explicit light counts as dark: the
+ *  server renders dark, and so does a page that cannot tell. */
+const PREFERS_LIGHT = "(prefers-color-scheme: light)";
+const osPrefersDark = () => !window.matchMedia?.(PREFERS_LIGHT).matches;
+function subscribeOsPreference(onChange: () => void) {
+	const query = window.matchMedia?.(PREFERS_LIGHT);
+	query?.addEventListener("change", onChange);
+	return () => query?.removeEventListener("change", onChange);
+}
+
 interface AppearanceContextValue {
 	/** Resolved appearance (the record's delta over the factory). */
 	appearance: ReturnType<typeof resolveAppearance>;
@@ -160,25 +175,38 @@ export function AppearanceProvider({
 	children,
 	initialAppearance,
 	initialTheme,
+	initialLightTheme,
 }: {
 	children: React.ReactNode;
 	/** The record's appearance delta, read server-side by the layout. */
 	initialAppearance: AppearanceSettings | undefined;
-	/** The active theme the layout resolved (a custom one included). */
+	/** The theme the layout rendered (a custom one included). While
+	 *  following the system it is the dark pick. */
 	initialTheme: Theme;
+	/** The light pick, while following the system: the catalog that would
+	 *  resolve a custom one loads only after mount. */
+	initialLightTheme?: Theme;
 }) {
 	const [delta, setDelta] = useState<AppearanceSettings | undefined>(initialAppearance);
-	const [themes, setThemes] = useState<Theme[]>(() =>
-		initialTheme.builtin ? [...BUILTIN_THEMES] : [...BUILTIN_THEMES, initialTheme],
-	);
+	const [themes, setThemes] = useState<Theme[]>(() => [
+		...BUILTIN_THEMES,
+		...[initialTheme, initialLightTheme].filter((t) => t !== undefined && !t.builtin) as Theme[],
+	]);
 	const appliedRef = useRef<string>("");
 	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
-	const activeTheme = useMemo(
-		() => resolveTheme(appearance.theme, themes.filter((t) => !t.builtin)),
-		[appearance.theme, themes],
+	const prefersDark = useSyncExternalStore(subscribeOsPreference, osPrefersDark, () => true);
+	const themeFor = useCallback(
+		(dark: boolean) => resolveActiveTheme(delta, dark, themes.filter((t) => !t.builtin)),
+		[delta, themes],
 	);
+	const activeTheme = useMemo(() => themeFor(prefersDark), [themeFor, prefersDark]);
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
+
+	// While hydrating, `prefersDark` is the server's guess, not the OS. The
+	// effects that write outside React therefore ask the OS themselves;
+	// applying the render's value would flash dark over the pre-paint script.
+	// `prefersDark` stays in their deps: it is what re-runs them on a change.
 
 	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
 	// and variant. A LAYOUT effect (the vars below apply earlier): descendants'
@@ -186,40 +214,44 @@ export function AppearanceProvider({
 	// (the graph canvas) sees the new mode, and the swap lands before paint.
 	useLayoutEffect(() => {
 		const root = document.documentElement;
-		root.classList.toggle("dark", mode === "dark");
-		root.classList.toggle("light", mode === "light");
-	}, [mode, initialTheme.mode]);
+		const live = themeFor(osPrefersDark()).mode;
+		root.classList.toggle("dark", live === "dark");
+		root.classList.toggle("light", live === "light");
+	}, [themeFor, prefersDark, initialTheme.mode]);
 
-	// The vars apply on every change — stringified as the change signal.
-	const vars = useMemo(() => appearanceVars(appearance, activeTheme), [appearance, activeTheme]);
-	// A refreshed server layout can rewrite <html>'s class/style while the
-	// mounted provider retains a newer local save. Reapply that live state
-	// when the server-rendered palette changes, even within the same mode.
-	const serverKey = JSON.stringify(themeVars(effectiveColors(initialTheme, initialAppearance), initialTheme.mode));
-	const key = useMemo(() => JSON.stringify([vars, serverKey]), [vars, serverKey]);
 	// REMOVAL is half the job (owner repro, fix wave): a later write that
 	// OMITS a var (empty font = factory, serif toggle back on) must clear
 	// the previously-set inline value or the stale one wins forever. Every
-	// name this effect has ever set is tracked; names absent from the new
-	// set are removed so the stylesheet value returns.
+	// var this effect has set is tracked; names absent from the new set are
+	// removed so the stylesheet value returns.
 	// An INSERTION effect: it runs before every layout effect of the
 	// commit, descendants' included, so a descendant measuring text in a
 	// layout effect (the adaptive question layout) already sees the new
 	// font and sizes rather than the previous ones.
-	const appliedNamesRef = useRef<Set<string>>(new Set());
+	const appliedVarsRef = useRef<Record<string, string>>({});
 	useInsertionEffect(() => {
+		const vars = appearanceVars(appearance, themeFor(osPrefersDark()));
+		// The vars apply on every change — stringified as the change signal.
+		const key = JSON.stringify(vars);
 		if (appliedRef.current === key) return;
 		appliedRef.current = key;
 		const root = document.documentElement;
-		for (const name of staleVarNames([...appliedNamesRef.current], vars)) {
-			root.style.removeProperty(name);
-			appliedNamesRef.current.delete(name);
-		}
-		for (const [name, value] of Object.entries(vars)) {
-			root.style.setProperty(name, value);
-			appliedNamesRef.current.add(name);
-		}
-	}, [key, vars]);
+		for (const name of staleVarNames(Object.keys(appliedVarsRef.current), vars)) root.style.removeProperty(name);
+		for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+		appliedVarsRef.current = vars;
+	}, [appearance, themeFor, prefersDark]);
+
+	// A refreshed server layout can rewrite <html>'s class/style while the
+	// mounted provider holds a newer local save or, following the system,
+	// shows the light pick over the server's dark one. Reapply the live vars
+	// when the server-rendered palette changes, even within the same mode.
+	// A LAYOUT effect: React writes <html> after this commit's insertion
+	// effects, so reapplying there would lose to the server's colors.
+	const serverKey = JSON.stringify(themeVars(effectiveColors(initialTheme, initialAppearance), initialTheme.mode));
+	useLayoutEffect(() => {
+		const root = document.documentElement;
+		for (const [name, value] of Object.entries(appliedVarsRef.current)) root.style.setProperty(name, value);
+	}, [serverKey]);
 
 	// A changed Start expanded switch becomes the state of every block of
 	// its kind, replacing any keyboard toggle of that kind.
@@ -234,10 +266,10 @@ export function AppearanceProvider({
 
 	// The desktop shell's native chrome (window background, Windows/Linux
 	// control overlay) follows the theme — absent in a browser.
-	const background = colors.background;
 	useEffect(() => {
-		window.lh?.setAppearance?.({ mode, background });
-	}, [mode, background]);
+		const live = themeFor(osPrefersDark());
+		window.lh?.setAppearance?.({ mode: live.mode, background: effectiveColors(live, appearance).background });
+	}, [appearance, themeFor, prefersDark]);
 
 	const refreshThemes = useCallback(async () => {
 		try {
