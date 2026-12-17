@@ -58,7 +58,7 @@ describe("desktop development startup", () => {
 				requestSingleInstanceLock: () => false, quit() {}, on() {}, once() {}, removeListener() {}, whenReady: async () => {},
 			},
 			BrowserWindow: FakeWindow,
-			nativeTheme: { themeSource: "system" },
+			nativeTheme: { themeSource: "system", on() {} },
 			Menu: { buildFromTemplate() {}, setApplicationMenu() {} },
 			ipcMain: { handle() {}, on() {} },
 			session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
@@ -108,7 +108,10 @@ describe("desktop appearance boot and IPC", () => {
 			setBackgroundColor(color: string) { this.background = color; }
 			setTitleBarOverlay(colors: unknown) { this.overlay = colors; }
 		}
-		const nativeTheme = { themeSource: "system" };
+		let osChanged = () => {};
+		const nativeTheme = { themeSource: "system", shouldUseDarkColors: false, on: (_event: "updated", fn: () => void) => { osChanged = fn; } };
+		let saved: object = { mode: "light", background: "#faf9f5" };
+		const bootPreferences: boolean[] = [];
 		const chrome = mainRequire("./appearance-chrome.cjs");
 		let bootDirectory: string | undefined;
 		const context = {
@@ -123,8 +126,8 @@ describe("desktop appearance boot and IPC", () => {
 					session: { defaultSession: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
 				};
 				if (id === "node:fs") return { mkdirSync() {}, appendFileSync() {}, promises: { lstat: async () => ({ isDirectory: () => isDirectory }) } };
-				if (id === "./appearance-chrome.cjs") return { ...chrome, readAppearance: (directory: string) => {
-					bootDirectory = directory; return { mode: "light", background: "#faf9f5" };
+				if (id === "./appearance-chrome.cjs") return { ...chrome, readAppearance: (directory: string, prefersDark: boolean) => {
+					bootDirectory = directory; bootPreferences.push(prefersDark); return saved;
 				} };
 				if (id === "./dev-server-readiness.cjs") return { waitForDevServer: async () => {} };
 				return mainRequire(id);
@@ -151,6 +154,20 @@ describe("desktop appearance boot and IPC", () => {
 		assert.equal(win.background, "#101010");
 		assert.equal(nativeTheme.themeSource, "system");
 		assert.deepEqual(win.overlay, { color: "#101010", symbolColor: "#e5e5e5" });
+		// A theme that is not following ignores the OS.
+		saved = { mode: "dark", background: "#282828", followSystem: true };
+		osChanged();
+		assert.equal(win.background, "#101010");
+		// Following: a light report leaves the native theme unpinned, and an OS
+		// change repaints from the record without waiting for the renderer.
+		report({ sender: win.webContents, senderFrame: win.webContents.mainFrame }, { mode: "light", background: "#f2f0e8", followSystem: true });
+		assert.equal(nativeTheme.themeSource, "system");
+		assert.equal(win.background, "#f2f0e8");
+		nativeTheme.shouldUseDarkColors = true;
+		osChanged();
+		assert.equal(win.background, "#282828");
+		assert.deepEqual(win.overlay, { color: "#282828", symbolColor: "#e5e5e5" });
+		assert.deepEqual(bootPreferences, [false, true], "startup and the OS change each resolve for the current preference");
 		const openFolder = invokes.get("lh:plugins:open-folder")!;
 		const trusted = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
 		await assert.rejects(openFolder({ ...trusted, senderFrame: { url: origin } }), /Untrusted/);

@@ -91,8 +91,9 @@ declare global {
 			/** Optional minimum viewport width in CSS pixels; no argument keeps the sidebar behavior. */
 			expandWindow: (minimumCssWidth?: number) => void;
 			/** Native chrome follows the active theme (theme wave): main sets
-			 *  themeSource and repaints the window background / overlay. */
-			setAppearance?: (a: { mode: ThemeMode; background: string }) => void;
+			 *  themeSource and repaints the window background / overlay.
+			 *  followSystem keeps themeSource on the OS preference. */
+			setAppearance?: (a: { mode: ThemeMode; background: string; followSystem?: true }) => void;
 			/** The zoom truth (owner round 7): subscribes to "lh:zoom" pushes; returns unsubscribe. */
 			onZoom?: (cb: (factor: number) => void) => () => void;
 			getZoom?: () => Promise<number>;

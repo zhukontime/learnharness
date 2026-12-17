@@ -71,6 +71,13 @@ function applyChrome(win) {
 	if (process.platform !== "darwin") win.setTitleBarOverlay(colors);
 }
 
+/** Adopt an appearance for the native theme and every open window. */
+function adoptAppearance(next) {
+	appearance = next;
+	nativeTheme.themeSource = themeSourceFor(appearance.mode, appearance.followSystem);
+	for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
+}
+
 /** The packaged standalone server (extraResources → Resources/server).
  *  In dev LH_DEV_URL short-circuits everything: no spawn, no packaging —
  *  the window points at the running `next dev` server (full HMR). */
@@ -706,8 +713,13 @@ async function main() {
 		devUrl: process.env.LH_DEV_URL, env: process.env,
 		packagedDataDir: DATA_DIR(), repoRoot: path.join(__dirname, ".."),
 	});
-	appearance = readAppearance(dataDir);
-	nativeTheme.themeSource = themeSourceFor(appearance.mode);
+	appearance = readAppearance(dataDir, nativeTheme.shouldUseDarkColors);
+	nativeTheme.themeSource = themeSourceFor(appearance.mode, appearance.followSystem);
+	// Following the system, repaint from the record on an OS change: a hidden
+	// or closed window has no renderer to report it.
+	nativeTheme.on("updated", () => {
+		if (appearance.followSystem) adoptAppearance(readAppearance(dataDir, nativeTheme.shouldUseDarkColors));
+	});
 
 	// Dev mode: point at a running `next dev` server (LH_DEV_URL) — no
 	// spawn, no packaging, full HMR. The rest of this shell still applies
@@ -843,9 +855,7 @@ async function main() {
 	// the chrome follows without a restart.
 	ipcMain.on("lh:appearance", (event, next) => {
 		if (!trustedAppWindows.has(BrowserWindow.fromWebContents(event.sender)) || !trustedSender(event, new URL(url).origin, BrowserWindow)) return;
-		appearance = normalizeAppearance(next);
-		nativeTheme.themeSource = themeSourceFor(appearance.mode);
-		for (const win of BrowserWindow.getAllWindows()) applyChrome(win);
+		adoptAppearance(normalizeAppearance(next));
 	});
 	reopenWindow = () => { chatgpt?.resume(); subscriptions?.resume(); return createWindow(url); };
 	app.on("activate", () => {

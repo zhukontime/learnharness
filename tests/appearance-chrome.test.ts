@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { after, beforeEach, it } from "node:test";
-import { BUILTIN_THEMES, DEFAULT_THEME, effectiveColors, resolveTheme, sanitizeThemeFile, THEME_COLOR_KEYS } from "../src/core/themes.ts";
+import { BUILTIN_THEMES, DEFAULT_THEME, effectiveColors, resolveActiveTheme, resolveTheme, sanitizeThemeFile, THEME_COLOR_KEYS } from "../src/core/themes.ts";
 
 const require = createRequire(import.meta.url);
 const { PRESET_APPEARANCE, COLOR_KEYS, normalizeAppearance, themeSourceFor, serverDataDir, readAppearance, chromeColors } = require("../electron/appearance-chrome.cjs");
@@ -53,6 +53,36 @@ it("absent and corrupt records fall back; renderer reports are normalized", () =
 	}
 	assert.deepEqual(normalizeAppearance({ mode: "light", background: "#fff" }), { mode: "light", background: "#fff" });
 	assert.deepEqual(normalizeAppearance({ mode: "system", background: "white" }), { mode: "dark", background: null });
+});
+
+it("following the system, startup paints the same pick as core for either OS preference", () => {
+	const paper = { ...BUILTIN_THEMES.find(t => t.id === "ivory")!, name: "My Paper", colors: { ...DEFAULT_THEME.colors, background: "#fefefe" } };
+	fs.writeFileSync(path.join(data, "themes", "my-paper.json"), JSON.stringify(paper));
+	const customs = [{ ...sanitizeThemeFile(paper)!, id: "my-paper", builtin: false }];
+	for (const appearance of [
+		{ lightTheme: "pastel", darkTheme: "gruvbox-dark" },
+		{ lightTheme: "my-paper", darkTheme: "gruvbox-dark", background: "#abc" },
+		{ lightTheme: "gone", darkTheme: "gone" },
+		{ lightTheme: "gruvbox-dark", darkTheme: "my-paper" }, // each of the other mode
+		{},
+	].map(picks => ({ theme: "rose-pine", followSystem: true, ...picks }))) {
+		record(appearance);
+		for (const prefersDark of [true, false]) {
+			const theme = resolveActiveTheme(appearance, prefersDark, customs);
+			assert.deepEqual(readAppearance(data, prefersDark), {
+				mode: theme.mode, background: effectiveColors(theme, appearance).background, followSystem: true,
+			});
+		}
+	}
+	record({ theme: "rose-pine", followSystem: false, lightTheme: "pastel" });
+	assert.deepEqual(readAppearance(data, false), { mode: "dark", background: "#191724" });
+});
+
+it("following the system never pins a native theme: that would hide the OS preference from the app", () => {
+	assert.equal(themeSourceFor("light", true), "system");
+	assert.equal(themeSourceFor("dark", true), "system");
+	assert.deepEqual(normalizeAppearance({ mode: "light", background: "#fff", followSystem: true }), { mode: "light", background: "#fff", followSystem: true });
+	assert.deepEqual(normalizeAppearance({ mode: "light", background: "#fff", followSystem: "yes" }), { mode: "light", background: "#fff" });
 });
 
 it("native glyphs contrast against final paint, not the theme's mode label", () => {

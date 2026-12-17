@@ -223,7 +223,7 @@ it("hydrating on a light OS never writes the server's dark guess, even for a cus
 		await act(async () => { root = hydrateRoot(document.getElementById("root")!, app); });
 		assert.deepEqual([...new Set(painted)].sort(), ["#fefefe", "light"]);
 		assert.ok(sent.length > 0);
-		for (const report of sent) assert.deepEqual(report, { mode: "light", background: "#fefefe" });
+		for (const report of sent) assert.deepEqual(report, { mode: "light", background: "#fefefe", followSystem: true });
 		await act(async () => root.unmount());
 	});
 });

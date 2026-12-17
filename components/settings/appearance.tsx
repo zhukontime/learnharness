@@ -268,7 +268,11 @@ export function AppearanceProvider({
 	// control overlay) follows the theme — absent in a browser.
 	useEffect(() => {
 		const live = themeFor(osPrefersDark());
-		window.lh?.setAppearance?.({ mode: live.mode, background: effectiveColors(live, appearance).background });
+		window.lh?.setAppearance?.({
+			mode: live.mode,
+			background: effectiveColors(live, appearance).background,
+			...(appearance.followSystem && { followSystem: true }),
+		});
 	}, [appearance, themeFor, prefersDark]);
 
 	const refreshThemes = useCallback(async () => {
