@@ -244,17 +244,23 @@ function parseHexOrNull(value: unknown, field: string): { color?: string | null;
 	return { color: value };
 }
 
-/** appearance: { theme?, background?, colors?, fontFamily?,
+/** appearance: { theme?, followSystem?, lightTheme?, darkTheme?, background?, colors?, fontFamily?,
  *  proseFontSize?, codeLigatures?, sessionNameSerif?, compactSessionList?, mdRendering?,
  *  expandByDefault? } —
- *  `theme` is shape-checked here (slug); whether it EXISTS is the route's check. */
+ *  theme ids are shape-checked here (slug); whether they EXIST is the route's check. */
 export function parseAppearanceSettingsBody(body: unknown): SettingsBodyResult<AppearanceSettings> {
 	const raw = asRecord(body);
 	if (!raw) return { ok: false, error: "Invalid JSON body" };
 	const settings: AppearanceSettings = {};
-	if (raw.theme !== undefined) {
-		if (!isThemeId(raw.theme)) return { ok: false, error: "theme must be a theme id (lowercase slug)" };
-		settings.theme = raw.theme;
+	for (const key of ["theme", "lightTheme", "darkTheme"] as const) {
+		const id = raw[key];
+		if (id === undefined) continue;
+		if (!isThemeId(id)) return { ok: false, error: `${key} must be a theme id (lowercase slug)` };
+		settings[key] = id;
+	}
+	if (raw.followSystem !== undefined) {
+		if (typeof raw.followSystem !== "boolean") return { ok: false, error: "followSystem must be a boolean" };
+		settings.followSystem = raw.followSystem;
 	}
 	if (raw.background !== undefined) {
 		const parsed = parseHexOrNull(raw.background, "background");

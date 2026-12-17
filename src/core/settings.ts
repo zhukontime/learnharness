@@ -439,6 +439,13 @@ export interface AppearanceSettings {
 	 *  mode (dark/light) — the old `mode`/`lightBackground` keys are no
 	 *  longer read (theme wave, 2026-11-04). */
 	theme?: string;
+	/** Follow the OS light/dark preference: `lightTheme` or `darkTheme`
+	 *  applies instead of `theme`. Default false. */
+	followSystem?: boolean;
+	/** The theme shown while following a light OS. Absent = "ivory". */
+	lightTheme?: string;
+	/** The theme shown while following a dark OS. Absent = "default". */
+	darkTheme?: string;
 	/** The background override (null = the theme's). Kept at its pre-theme
 	 *  key so existing records keep their color. */
 	background?: string | null;
@@ -587,6 +594,9 @@ export interface FactorySettings {
 	dictation: Required<DictationSettings>;
 	appearance: {
 		theme: string;
+		followSystem: boolean;
+		lightTheme: string;
+		darkTheme: string;
 		background: string | null;
 		colors: AppearanceColorOverrides;
 		fontFamily: string | null;
@@ -615,6 +625,9 @@ export const FACTORY_SETTINGS: FactorySettings = {
 	dictation: { engine: "deepgram", language: "en", customBaseUrl: "", customModel: "", groqModel: "whisper-large-v3-turbo" },
 	appearance: {
 		theme: "default",
+		followSystem: false,
+		lightTheme: "ivory",
+		darkTheme: "default",
 		background: null, // null = the active theme's background
 		colors: {}, // no overrides: every color is the theme's
 		fontFamily: null, // Source Sans 3
@@ -863,6 +876,10 @@ function sanitizeAppearance(raw: Record<string, unknown>): AppearanceSettings {
 	// are no longer read — the theme declares the mode. Dropped here like
 	// the graph's dead rungs; the next appearance write flushes them.
 	if (isThemeId(raw.theme)) out.theme = raw.theme;
+	const followSystem = boolOrDrop(raw.followSystem);
+	if (followSystem !== undefined) out.followSystem = followSystem;
+	if (isThemeId(raw.lightTheme)) out.lightTheme = raw.lightTheme;
+	if (isThemeId(raw.darkTheme)) out.darkTheme = raw.darkTheme;
 	if (raw.background !== undefined) out.background = sanitizeHexOrNull(raw.background);
 	if (raw.colors !== null && typeof raw.colors === "object" && !Array.isArray(raw.colors)) {
 		const colors: AppearanceColorOverrides = {};

@@ -78,6 +78,37 @@ describe("the settings store", () => {
 		assert.equal(resolveSettings(readSettings()).appearance.compactSessionList, false);
 	});
 
+	it("Follow system and its two picks survive a save and reload; older records keep their single theme", () => {
+		const appearance = { theme: "gruvbox-dark", followSystem: true, lightTheme: "pastel", darkTheme: "gruvbox-dark" };
+		const parsed = parseAppearanceSettingsBody(appearance);
+		assert.ok(parsed.ok);
+		writeSettings({ version: 1, appearance: parsed.settings });
+		assert.deepEqual(readSettings()?.appearance, appearance);
+
+		fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ version: 1, appearance: { theme: "rose-pine-dawn" } }));
+		const older = resolveSettings(readSettings()).appearance;
+		assert.equal(older.theme, "rose-pine-dawn");
+		assert.equal(older.followSystem, false);
+		assert.equal(older.lightTheme, "ivory");
+		assert.equal(older.darkTheme, "default");
+	});
+
+	it("bad Follow system values are refused on save and dropped on read", () => {
+		for (const [bad, error] of [
+			[{ followSystem: "yes" }, /followSystem must be a boolean/],
+			[{ lightTheme: "Not A Slug" }, /lightTheme must be a theme id/],
+			[{ darkTheme: null }, /darkTheme must be a theme id/],
+		] as const) {
+			const parsed = parseAppearanceSettingsBody(bad);
+			assert.ok(!parsed.ok);
+			assert.match(parsed.error, error);
+		}
+		fs.writeFileSync(SETTINGS_FILE, JSON.stringify({
+			version: 1, appearance: { proseFontSize: 20, followSystem: "yes", lightTheme: "Not A Slug", darkTheme: 7 },
+		}));
+		assert.deepEqual(readSettings()?.appearance, { proseFontSize: 20 });
+	});
+
 	it("reads null on first boot (no record)", () => {
 		fs.rmSync(SETTINGS_FILE, { force: true });
 		assert.equal(readSettings(), null);
