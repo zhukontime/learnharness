@@ -30,7 +30,7 @@
  * lands here.
  */
 
-import { isBuiltinThemeId, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
+import { BUILTIN_THEMES, THEME_SETTINGS, type AgentSettings, type AppearanceSettings, type ChatSettings, type DictationSettings, type ModelsSettings } from "@/src/core";
 import {
 	SETTINGS_SECTIONS,
 	allSegmentPaths,
@@ -89,17 +89,22 @@ export async function PUT(request: Request, ctx: { params: Promise<{ section: st
 			return Response.json({ error: verdict.error, supported: verdict.supported }, { status: 400 });
 		}
 	}
-	// A newly selected theme must exist. A saved theme whose file vanished
-	// already renders as Default: heal that unchanged reference on write,
-	// rather than trapping unrelated font/size/ligature edits behind a 400.
+	// A newly selected theme must exist, and a Follow system pick must match
+	// its mode. A saved reference that stopped resolving already renders as
+	// its fallback: heal that unchanged reference on write, rather than trapping
+	// unrelated font/size/ligature edits behind a 400.
 	if (section === "appearance") {
 		const appearance = parsed.settings as AppearanceSettings;
-		const theme = appearance.theme;
-		if (theme !== undefined && !isBuiltinThemeId(theme) && themeStore.readTheme(theme) === null) {
-			if (theme !== record.appearance?.theme) {
-				return Response.json({ error: `unknown theme "${theme}"` }, { status: 400 });
+		for (const { key, mode, fallback } of THEME_SETTINGS) {
+			const id = appearance[key];
+			if (id === undefined) continue;
+			const theme = BUILTIN_THEMES.find((t) => t.id === id) ?? themeStore.readTheme(id);
+			if (theme && (mode === null || theme.mode === mode)) continue;
+			if (id !== record.appearance?.[key]) {
+				const error = theme ? `"${id}" is not a ${mode} theme` : `unknown theme "${id}"`;
+				return Response.json({ error }, { status: 400 });
 			}
-			appearance.theme = "default";
+			appearance[key] = fallback;
 		}
 	}
 	if (section === "agent") {

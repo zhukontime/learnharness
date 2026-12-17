@@ -229,6 +229,14 @@ export const SYSTEM_THEME_KEY = { light: "lightTheme", dark: "darkTheme" } as co
 	keyof AppearanceSettings
 >;
 
+/** Every setting that names a theme: the mode it requires (null = any)
+ *  and the id it returns to when its theme is gone. */
+export const THEME_SETTINGS = [
+	{ key: "theme", mode: null, fallback: "default" },
+	{ key: SYSTEM_THEME_KEY.light, mode: "light", fallback: SYSTEM_THEME_FALLBACK.light },
+	{ key: SYSTEM_THEME_KEY.dark, mode: "dark", fallback: SYSTEM_THEME_FALLBACK.dark },
+] as const;
+
 /** The Follow system pick for one mode. A pick that is absent, gone or of
  *  the other mode falls back within its mode, so light never shows dark. */
 export function resolveSystemTheme(

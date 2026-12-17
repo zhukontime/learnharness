@@ -1,11 +1,12 @@
 /**
  * DELETE /api/themes/[id] (theme wave, 2026-11-04) — remove an imported
- * theme. Presets cannot be removed (400); an unknown id is a 404. When
- * the removed theme was active, the record falls back to "default" and
- * every color override stays exactly as it was.
+ * theme. Presets cannot be removed (400); an unknown id is a 404. Every
+ * setting that names the removed theme (the single theme and both Follow
+ * system picks) returns to its fallback, and every color override stays
+ * exactly as it was.
  */
 
-import { isBuiltinThemeId } from "@/src/core";
+import { isBuiltinThemeId, THEME_SETTINGS } from "@/src/core";
 import { readSettingsRecord, themeStore, writeSettingsRecord } from "@/src/server";
 
 export const dynamic = "force-dynamic";
@@ -17,8 +18,9 @@ export async function DELETE(_request: Request, ctx: { params: Promise<{ id: str
 	if (!theme) return Response.json({ error: `unknown theme "${id}"` }, { status: 404 });
 	themeStore.deleteTheme(id);
 	const record = readSettingsRecord();
-	if (record?.appearance?.theme === id) {
-		writeSettingsRecord({ ...record, appearance: { ...record.appearance, theme: "default" } });
-	}
+	const appearance = { ...record?.appearance };
+	const named = THEME_SETTINGS.filter(({ key }) => appearance[key] === id);
+	for (const { key, fallback } of named) appearance[key] = fallback;
+	if (record && named.length > 0) writeSettingsRecord({ ...record, appearance });
 	return Response.json({ theme });
 }

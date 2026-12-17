@@ -118,6 +118,51 @@ describe("picking a preset recolors the app and keeps my overrides", () => {
 	});
 });
 
+describe("Follow system picks are protected like the single theme", () => {
+	const paper = { ...ayu, name: "My Paper", mode: "light" };
+
+	it("a pick must exist and match its group's mode; a refusal leaves the record untouched", async () => {
+		await post(ayu);
+		for (const [body, error] of [
+			[{ lightTheme: "no-such-theme" }, /unknown theme "no-such-theme"/],
+			[{ darkTheme: "no-such-theme" }, /unknown theme "no-such-theme"/],
+			[{ lightTheme: "my-ayu" }, /"my-ayu" is not a light theme/],
+			[{ darkTheme: "ivory" }, /"ivory" is not a dark theme/],
+		] as const) {
+			const res = await put("appearance", body);
+			assert.equal(res.status, 400);
+			assert.match(((await res.json()) as { error: string }).error, error);
+		}
+		assert.equal(readSettingsRecord()!.appearance, undefined);
+		assert.equal((await put("appearance", { followSystem: true, lightTheme: "pastel", darkTheme: "my-ayu" })).status, 200);
+	});
+
+	it("saved picks whose file vanished or changed mode heal within their mode while other edits save", async () => {
+		await post(paper);
+		await post(ayu);
+		await put("appearance", { followSystem: true, lightTheme: "my-paper", darkTheme: "my-ayu" });
+		fs.unlinkSync(path.join(THEMES_DIR, "my-paper.json"));
+		fs.writeFileSync(path.join(THEMES_DIR, "my-ayu.json"), JSON.stringify({ ...ayu, mode: "light" }));
+		const res = await put("appearance", { ...readSettingsRecord()!.appearance, proseFontSize: 20 });
+		assert.equal(res.status, 200);
+		assert.deepEqual(readSettingsRecord()!.appearance, {
+			followSystem: true, lightTheme: "ivory", darkTheme: "default", proseFontSize: 20,
+		});
+	});
+
+	it("removing a custom theme resets every setting that names it, on screen or not", async () => {
+		await post(paper);
+		await post(ayu);
+		await put("appearance", { theme: "my-paper", followSystem: true, lightTheme: "my-paper", darkTheme: "my-ayu" });
+		assert.equal((await del("my-paper")).status, 200);
+		assert.deepEqual(readSettingsRecord()!.appearance, {
+			theme: "default", followSystem: true, lightTheme: "ivory", darkTheme: "my-ayu",
+		});
+		assert.equal((await del("my-ayu")).status, 200);
+		assert.equal(readSettingsRecord()!.appearance!.darkTheme, "default");
+	});
+});
+
 describe("importing a theme file makes it a selectable card; a bad file leaves no trace", () => {
 	it("server first paint reads only the selected custom file, not the whole catalog", async t => {
 		await post(ayu);
