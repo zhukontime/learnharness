@@ -142,7 +142,7 @@ it("a server palette refresh cannot overwrite newer live colors or mode; typogra
 async function withOsPreference(
 	initial: "light" | "dark",
 	html: string,
-	run: (page: { document: Document; setOs: (next: "light" | "dark") => void }) => Promise<void>,
+	run: (page: { document: Document; setOs: (next: "light" | "dark") => void; listening: () => number }) => Promise<void>,
 ) {
 	const dom = parseHTML(html);
 	let os = initial;
@@ -158,7 +158,7 @@ async function withOsPreference(
 	const saved = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 	for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
 	try {
-		await run({ document: dom.document, setOs: next => { os = next; for (const fn of [...listeners]) fn(); } });
+		await run({ document: dom.document, setOs: next => { os = next; for (const fn of [...listeners]) fn(); }, listening: () => listeners.size });
 		assert.equal(listeners.size, 0, "unmounting stops listening to the OS");
 	} finally {
 		for (const [key, descriptor] of saved) {
@@ -171,7 +171,7 @@ const following: AppearanceSettings = { theme: "rose-pine", followSystem: true, 
 const background = (document: Document) => document.documentElement.style.getPropertyValue("--background");
 
 it("Follow system swaps class and colors with the OS, keeps shared overrides, and stops when turned off", async () => {
-	await withOsPreference("dark", "<html class='dark'><body><div id='root'></div></body></html>", async ({ document, setOs }) => {
+	await withOsPreference("dark", "<html class='dark'><body><div id='root'></div></body></html>", async ({ document, setOs, listening }) => {
 		const { createRoot } = await import("react-dom/client");
 		const root = createRoot(document.getElementById("root")!);
 		let live!: ReturnType<typeof useAppearance>;
@@ -180,6 +180,7 @@ it("Follow system swaps class and colors with the OS, keeps shared overrides, an
 			<AppearanceProvider initialAppearance={{ ...following, colors: { text: "#123456" } }} initialTheme={preset("gruvbox-dark")}><Probe /></AppearanceProvider>,
 		));
 		assert.equal(live.activeTheme.id, "gruvbox-dark");
+		assert.equal(listening(), 1, "following: listening to the OS");
 		await act(async () => setOs("light"));
 		assert.equal(live.activeTheme.id, "pastel");
 		assert.equal(live.resolvedMode, "light");
@@ -191,6 +192,7 @@ it("Follow system swaps class and colors with the OS, keeps shared overrides, an
 		assert.equal(background(document), "#282828");
 
 		await act(async () => live.onAppearanceChange({ ...following, followSystem: false }));
+		assert.equal(listening(), 0, "Follow system off: not listening to the OS");
 		assert.equal(live.activeTheme.id, "rose-pine");
 		await act(async () => setOs("light"));
 		assert.equal(live.activeTheme.id, "rose-pine");

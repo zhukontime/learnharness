@@ -125,8 +125,7 @@ export function staleVarNames(
 	return prevNames.filter((n) => !(n in nextVars));
 }
 
-/** The OS preference. Anything but an explicit light counts as dark: the
- *  server renders dark, and so does a page that cannot tell. */
+/** The OS preference. Anything but an explicit light counts as dark. */
 const PREFERS_LIGHT = "(prefers-color-scheme: light)";
 const osPrefersDark = () => !window.matchMedia?.(PREFERS_LIGHT).matches;
 function subscribeOsPreference(onChange: () => void) {
@@ -134,6 +133,7 @@ function subscribeOsPreference(onChange: () => void) {
 	query?.addEventListener("change", onChange);
 	return () => query?.removeEventListener("change", onChange);
 }
+const noSubscribe = () => () => {};
 
 interface AppearanceContextValue {
 	/** Resolved appearance (the record's delta over the factory). */
@@ -194,30 +194,42 @@ export function AppearanceProvider({
 	]);
 	const appliedRef = useRef<string>("");
 	const appearance = useMemo(() => resolveAppearance(delta), [delta]);
-	const prefersDark = useSyncExternalStore(subscribeOsPreference, osPrefersDark, () => true);
-	const themeFor = useCallback(
-		(dark: boolean) => resolveActiveTheme(delta, dark, themes.filter((t) => !t.builtin)),
-		[delta, themes],
+	const followSystem = appearance.followSystem;
+	// The OS preference matters only while following: off, no listener and a fixed value.
+	const prefersDark = useSyncExternalStore(
+		followSystem ? subscribeOsPreference : noSubscribe,
+		followSystem ? osPrefersDark : () => true,
+		() => true,
 	);
-	const activeTheme = useMemo(() => themeFor(prefersDark), [themeFor, prefersDark]);
+	const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
+	const activeTheme = useMemo(
+		() => resolveActiveTheme(delta, prefersDark, themes.filter((t) => !t.builtin)),
+		[delta, prefersDark, themes],
+	);
 	const mode = activeTheme.mode;
 	const colors = useMemo(() => effectiveColors(activeTheme, appearance), [activeTheme, appearance]);
 
-	// While hydrating, `prefersDark` is the server's guess, not the OS. The
-	// effects that write outside React therefore ask the OS themselves;
-	// applying the render's value would flash dark over the pre-paint script.
-	// `prefersDark` stays in their deps: it is what re-runs them on a change.
+	// <html> changes hands at hydration:
+	// 1. The server renders the saved theme. Following the system, it can't
+	//    know the OS, so it renders the dark pick.
+	// 2. Before first paint, the head script swaps in the light pick on a
+	//    light OS, so the first frame is already right.
+	// 3. While hydrating, this render must match the server's, so
+	//    `prefersDark` is the server's dark guess and may be wrong. The
+	//    effects below skip it (`hydrated` is false).
+	// 4. Right after, React re-renders with `hydrated` true and the real OS
+	//    preference. From then on the effects write what rendered.
 
 	// The mode lives on <html> as a class, for every `.dark`/`.light` rule
 	// and variant. A LAYOUT effect (the vars below apply earlier): descendants'
 	// passive effects run after it, so anything reading computed tokens
 	// (the graph canvas) sees the new mode, and the swap lands before paint.
 	useLayoutEffect(() => {
+		if (!hydrated) return;
 		const root = document.documentElement;
-		const live = themeFor(osPrefersDark()).mode;
-		root.classList.toggle("dark", live === "dark");
-		root.classList.toggle("light", live === "light");
-	}, [themeFor, prefersDark, initialTheme.mode]);
+		root.classList.toggle("dark", mode === "dark");
+		root.classList.toggle("light", mode === "light");
+	}, [hydrated, mode, initialTheme.mode]);
 
 	// REMOVAL is half the job (owner repro, fix wave): a later write that
 	// OMITS a var (empty font = factory, serif toggle back on) must clear
@@ -230,7 +242,8 @@ export function AppearanceProvider({
 	// font and sizes rather than the previous ones.
 	const appliedVarsRef = useRef<Record<string, string>>({});
 	useInsertionEffect(() => {
-		const vars = appearanceVars(appearance, themeFor(osPrefersDark()));
+		if (!hydrated) return;
+		const vars = appearanceVars(appearance, activeTheme);
 		// The vars apply on every change — stringified as the change signal.
 		const key = JSON.stringify(vars);
 		if (appliedRef.current === key) return;
@@ -239,7 +252,7 @@ export function AppearanceProvider({
 		for (const name of staleVarNames(Object.keys(appliedVarsRef.current), vars)) root.style.removeProperty(name);
 		for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
 		appliedVarsRef.current = vars;
-	}, [appearance, themeFor, prefersDark]);
+	}, [hydrated, appearance, activeTheme]);
 
 	// A refreshed server layout can rewrite <html>'s class/style while the
 	// mounted provider holds a newer local save or, following the system,
@@ -267,13 +280,13 @@ export function AppearanceProvider({
 	// The desktop shell's native chrome (window background, Windows/Linux
 	// control overlay) follows the theme — absent in a browser.
 	useEffect(() => {
-		const live = themeFor(osPrefersDark());
+		if (!hydrated) return;
 		window.lh?.setAppearance?.({
-			mode: live.mode,
-			background: effectiveColors(live, appearance).background,
-			...(appearance.followSystem && { followSystem: true }),
+			mode,
+			background: colors.background,
+			...(followSystem && { followSystem: true }),
 		});
-	}, [appearance, themeFor, prefersDark]);
+	}, [hydrated, mode, colors.background, followSystem]);
 
 	const refreshThemes = useCallback(async () => {
 		try {

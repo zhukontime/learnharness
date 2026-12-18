@@ -2,7 +2,7 @@
  * The theme wave's pure core (src/core/themes.ts): the import validator,
  * the presets, the theme → CSS-token adapter (Default pinned against the
  * app/globals.css literals), override precedence across the two override
- * homes, and the export.
+ * homes, the export, and Follow system picks on light/dark OS.
  */
 
 import assert from "node:assert/strict";

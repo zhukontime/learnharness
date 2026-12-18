@@ -2,7 +2,7 @@
  * The theme wave end to end over the real route handlers and the real
  * disk adapters (framework-free Request/Response, the prompt-overrides
  * precedent): picking a preset, importing and removing a custom theme,
- * and exporting. This file OWNS its temp LH_DATA_DIR (set before any
+ * exporting, and protecting the Follow system picks. This file OWNS its temp LH_DATA_DIR (set before any
  * config-loading import — config.ts reads it at module load).
  */
 import React from "react";
